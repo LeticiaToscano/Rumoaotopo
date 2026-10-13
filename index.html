@@ -613,7 +613,7 @@ async function verPlacar(){
     </div>`;
   }).join("");
 
-  // meta coletiva: só a gerência enxerga o total do time
+  // meta coletiva: gerência vê as duas metas; os comerciais veem o total de contratos
   // 2º tempo conta a barra PRISCILA ALVES 2 inteira, não só os leads dos meninos
   const totContas = Number(C.contas_ativas || 0);
   const totContratos = Number(C.contratos_bmf || 0);
@@ -630,7 +630,14 @@ async function verPlacar(){
       <div class="meta-l"><span class="k">Meta B · contratos BM&F</span>
         <span class="v"><b>${nf(totContratos)}</b> de ${nf(META_CONTRATOS)}</span></div>
       <div class="trilho"><i style="width:${pk}%"></i></div>
-    </div>` : "";
+    </div>` : `
+    <h2>2º tempo · meta coletiva · contratos BM&F da barra PRISCILA ALVES 2</h2>
+    <div class="meta b">
+      <div class="meta-l"><span class="k">Contratos do time</span>
+        <span class="v"><b>${nf(totContratos)}</b> de ${nf(META_CONTRATOS)}</span></div>
+      <div class="trilho"><i style="width:${pk}%"></i></div>
+    </div>
+    <div class="dica">Soma de todos os clientes da barra, não só dos seus. Bateu a meta, todo mundo ganha.</div>`;
 
   // clientes da barra que operam BM&F e não pontuam para nenhum dos meninos
   const SD = semDono || [];
@@ -1035,4 +1042,3 @@ boot();
 </script>
 </body>
 </html>
-
