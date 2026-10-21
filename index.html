@@ -820,7 +820,20 @@ async function verOrfas(){
   const opcoes = Object.keys(TIME).map(a => `<option value="${a}">${a}</option>`).join("")
     + `<option value="__geral">Ninguém · só campanha geral</option>`;
   el("conteudo").innerHTML = `
-    <h2>Contas na barra da campanha sem lead correspondente</h2>
+    <h2>Incluir na campanha · cliente ou barra do banco</h2>
+    <div class="painel" style="padding:16px">
+      <label for="inCli" style="font-size:13px">Cliente · nome, CPF, e-mail ou Sinacor</label>
+      <input id="inCli" placeholder="Ex.: Maria Silva, 123.456, maria@…" oninput="debounce(() => buscarCli('inCli','inCliRes',null))">
+      <div id="inCliRes"></div>
+      <label for="inBarra" style="font-size:13px;display:block;margin-top:16px">Barra inteira</label>
+      <input id="inBarra" placeholder="Nome da barra…" oninput="debounce(buscarBarra)">
+      <div id="inBarraRes"></div>
+    </div>
+    <div class="dica">O cliente incluído passa a contar mesmo fora da barra PRISCILA ALVES 2: no placar do assessor que você escolher,
+    ou só na meta coletiva. Os contratos BM&F contam desde o apito inicial (14/09).</div>
+    <h2>Já incluídos</h2>
+    <div class="painel" id="inLista"><div class="load">Carregando…</div></div>
+    <h2>Contas na campanha sem lead correspondente</h2>
     <div class="painel">` +
     (!linhas.length
       ? '<div class="vazio">Nenhuma conta órfã.<br>Tudo que abriu casou com um lead da lista.</div>'
@@ -846,6 +859,7 @@ async function verOrfas(){
     Atribuir: a conta entra no placar dele e o registro guarda quem atribuiu e quando.
     Se não é de ninguém, escolha "Ninguém · só campanha geral": a conta sai daqui e os
     contratos seguem somando só na meta coletiva.</div>`;
+  carregarInclusoes();
 }
 
 async function atribuirConta(clienteId, botao){
@@ -874,6 +888,108 @@ async function atribuirConta(clienteId, botao){
   verOrfas();
 }
 
+// ---------------- incluir na campanha (busca no banco) ----------------
+const escH = t => String(t ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// fixo = assessor já definido (perfil); sem fixo, a linha traz a escolha de destino
+async function buscarCli(inputId, alvoId, fixo){
+  const v = el(inputId).value.trim(), alvo = el(alvoId);
+  if(v.length < 3){ alvo.innerHTML = ""; return; }
+  alvo.innerHTML = '<div class="load">Procurando…</div>';
+  const { data, error } = await sb.rpc("fn_camp_buscar_cliente", { p_busca: v });
+  if(error) return falhou(error, alvoId);
+  if(!data || !data.length){ alvo.innerHTML = '<div class="vazio">Ninguém encontrado no banco.</div>'; return; }
+  const destinos = Object.keys(TIME).map(a => `<option value="${a}">${a}</option>`).join("")
+    + '<option value="__geral">Só meta coletiva · nenhum assessor</option>';
+  alvo.innerHTML = `<table style="margin-top:10px"><thead><tr>
+      <th>Cliente</th><th>Sinacor</th><th>CPF</th><th>E-mail</th><th>Barra</th><th>Na campanha</th><th></th>
+    </tr></thead><tbody>` + data.map(c => {
+      const ja = /^Conta para/.test(c.situacao);
+      return `<tr>
+        <td style="font-weight:600">${escH(c.nome)}</td>
+        <td style="color:var(--ash)">${escH(c.sinacor || "—")}</td>
+        <td style="color:var(--ash)">${c.cpf_final ? "•••" + escH(c.cpf_final) : "—"}</td>
+        <td style="color:var(--ash)">${escH(c.email || "—")}</td>
+        <td style="color:var(--ash)">${escH(c.barra || "—")}</td>
+        <td><span class="pill ${ja ? "outro" : "livre"}">${escH(c.situacao)}</span></td>
+        <td>${ja ? "" : `<div style="display:flex;gap:6px">
+          ${fixo ? "" : `<select id="dst-${c.cliente_id}" style="width:auto;padding:6px 8px;font-size:12px">
+            <option value="">Destino…</option>${destinos}</select>`}
+          <button class="lig" onclick="incluirCli('${c.cliente_id}', ${fixo ? `'${String(fixo).replace(/'/g,"\\'")}'` : "null"}, '${inputId}', '${alvoId}')">${fixo ? "Adicionar" : "Incluir"}</button>
+        </div>`}</td>
+      </tr>`; }).join("") + "</tbody></table>";
+}
+async function incluirCli(id, fixo, inputId, alvoId){
+  let dest = fixo;
+  if(!fixo){
+    dest = el("dst-" + id).value;
+    if(!dest) return alert("Escolha o destino: um assessor ou só a meta coletiva.");
+  }
+  const soGeral = dest === "__geral";
+  if(!confirm(soGeral ? "Incluir este cliente na campanha só para a meta coletiva, sem assessor?"
+                      : "Incluir este cliente na campanha, no placar de " + dest + "?")) return;
+  const { data, error } = await sb.rpc("fn_camp_incluir_cliente",
+    { p_cliente_id: id, p_assessor: soGeral ? null : dest });
+  if(error || !data || data.ok !== true)
+    return alert((data && data.motivo) || (error && error.message) || "Não consegui incluir.");
+  if(fixo) return abrirAssessor(VOLTAR_PARA);
+  buscarCli(inputId, alvoId, null);
+  carregarInclusoes();
+}
+async function buscarBarra(){
+  const v = el("inBarra").value.trim(), alvo = el("inBarraRes");
+  if(v.length < 2){ alvo.innerHTML = ""; return; }
+  alvo.innerHTML = '<div class="load">Procurando…</div>';
+  const { data, error } = await sb.rpc("fn_camp_buscar_barra", { p_busca: v });
+  if(error) return falhou(error, "inBarraRes");
+  if(!data || !data.length){ alvo.innerHTML = '<div class="vazio">Nenhuma barra com esse nome.</div>'; return; }
+  alvo.innerHTML = `<table style="margin-top:10px"><thead><tr>
+      <th>Barra</th><th>Clientes</th><th>Na campanha</th><th></th></tr></thead><tbody>` +
+    data.map((b, i) => {
+      const fora = b.situacao !== "Barra da campanha";
+      return `<tr>
+        <td style="font-weight:600">${escH(b.barra)}</td>
+        <td>${nf(b.clientes)}</td>
+        <td><span class="pill ${b.situacao === "Fora da campanha" ? "livre" : "outro"}">${escH(b.situacao)}</span></td>
+        <td>${!fora ? "" : `<div style="display:flex;gap:6px">
+          <select id="bdst-${i}" style="width:auto;padding:6px 8px;font-size:12px">
+            <option value="geral">Só meta coletiva</option>
+            <option value="leads">Entra e casa com os leads</option></select>
+          <button class="lig" onclick='incluirBarra(${JSON.stringify(b.barra).replace(/'/g,"&#39;")}, ${i})'>Incluir</button>
+        </div>`}</td></tr>`; }).join("") + "</tbody></table>";
+}
+async function incluirBarra(barra, i){
+  const soGeral = el("bdst-" + i).value === "geral";
+  if(!confirm("Incluir a barra " + barra + " na campanha" + (soGeral
+      ? ", só para a meta coletiva? Nenhum cliente dela pontua para assessor."
+      : "? Os clientes dela que casarem com um lead pontuam para o dono do lead; o resto aparece aqui no Conferir."))) return;
+  const { data, error } = await sb.rpc("fn_camp_incluir_barra", { p_barra: barra, p_so_geral: soGeral });
+  if(error || !data || data.ok !== true)
+    return alert((data && data.motivo) || (error && error.message) || "Não consegui incluir.");
+  buscarBarra(); carregarInclusoes();
+}
+async function carregarInclusoes(){
+  const alvo = el("inLista"); if(!alvo) return;
+  const { data, error } = await sb.rpc("fn_camp_inclusoes");
+  if(error) return falhou(error, "inLista");
+  alvo.innerHTML = !data || !data.length
+    ? '<div class="vazio">Nada incluído além da barra PRISCILA ALVES 2.</div>'
+    : `<table><thead><tr><th>Incluído</th><th>Tipo</th><th>Conta como</th><th>Por</th><th>Quando</th><th></th></tr></thead><tbody>` +
+      data.map(x => `<tr>
+        <td style="font-weight:600">${escH(x.nome)}</td>
+        <td style="color:var(--ash)">${x.tipo === "barra" ? "Barra · " + nf(x.clientes) + " clientes" : "Cliente"}</td>
+        <td>${x.so_geral ? "Só meta coletiva" : "Placar dos assessores"}</td>
+        <td style="color:var(--ash)">${escH(x.feito_por)}</td>
+        <td style="color:var(--ash)">${fmtDataHora(x.feito_em)}</td>
+        <td><button class="lig" style="background:transparent;border:1px solid #c0573f;color:#e0866f" onclick="desfazerInclusao(${x.id})">Desfazer</button></td>
+      </tr>`).join("") + "</tbody></table>";
+}
+async function desfazerInclusao(id){
+  if(!confirm("Tirar esta inclusão da campanha? Os contratos dela deixam de contar.")) return;
+  const { data, error } = await sb.rpc("fn_camp_desfazer_inclusao", { p_id: id });
+  if(error || !data || data.ok !== true)
+    return alert((data && data.motivo) || (error && error.message) || "Não consegui desfazer.");
+  carregarInclusoes();
+}
 function falhou(e, alvo){
   const msg = (e && (e.message || e.hint)) || "Erro desconhecido";
   el(alvo || "conteudo").innerHTML =
@@ -1005,24 +1121,81 @@ async function abrirAssessor(assessor){
     </div>
     <div class="dica">Conversão é quantos dos leads chamados viraram conta que já operou.</div>
 
+    ${EU.papel === "gerencia" ? painelAjustes(assessor) : ""}
     ${bloco("Ativaram · os gols", ativaram, "gol")}
     ${bloco("Abriram conta e ainda não operaram", abriram, "abriu")}
     ${bloco("Chamados e ainda sem conta", tocados, "tocado")}
 
     ${L.length ? "" : '<div class="vazio" style="margin-top:20px">Nenhum lead trabalhado ainda.</div>'}`;
 }
+// ---------------- ajustes da gerência no perfil do assessor ----------------
+// Mover para outro assessor, tirar da campanha ou adicionar um cliente da barra.
+// Cada ajuste fica registrado no banco com quem fez e quando.
+function painelAjustes(assessor){
+  const outros = Object.keys(TIME).filter(a => a !== assessor)
+    .map(a => `<option value="${a}">${a}</option>`).join("");
+  return `
+    <h2>Ajustes da gerência</h2>
+    <div class="painel" style="padding:16px">
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+        <span style="font-size:13px"><b id="ajQtd">0</b> selecionado(s) abaixo</span>
+        <select id="ajPara" style="width:auto;padding:7px 10px;font-size:12.5px">
+          <option value="">Mover para…</option>${outros}</select>
+        <button class="lig" onclick="moverSel()">Mover</button>
+        <button class="lig" style="background:transparent;border:1px solid #c0573f;color:#e0866f" onclick="removerSel()">Tirar da campanha</button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px;padding-top:14px;border-top:1px solid rgba(255,255,255,.08)">
+        <span style="font-size:13px">Adicionar cliente a ${assessor}:</span>
+        <input id="ajBusca" placeholder="Nome, CPF, e-mail ou Sinacor…" style="flex:1;min-width:220px"
+               oninput="debounce(() => buscarCli('ajBusca','ajRes','${String(assessor).replace(/'/g,"\\'")}'))">
+      </div>
+      <div id="ajRes"></div>
+      <div class="modal-erro hidden" id="ajErro"></div>
+    </div>
+    <div class="dica">Marque os clientes nas tabelas abaixo. Mover leva o cliente (e os contratos) para o placar do outro assessor.
+    Tirar da campanha faz ele não pontuar para ninguém, mas os contratos seguem somando na meta coletiva.
+    Adicionar procura no banco inteiro: se o cliente não está na barra da campanha, ele passa a contar mesmo assim.</div>`;
+}
+function selecionados(){
+  return [...document.querySelectorAll(".ajSel:checked")].map(x => Number(x.value));
+}
+function contarSel(){ const q = el("ajQtd"); if(q) q.textContent = selecionados().length; }
+function ajErro(msg){ const e = el("ajErro"); e.textContent = msg; e.classList.remove("hidden"); }
+async function moverSel(){
+  const ids = selecionados(), para = el("ajPara").value;
+  el("ajErro").classList.add("hidden");
+  if(!ids.length) return ajErro("Marque pelo menos um cliente nas tabelas abaixo.");
+  if(!para) return ajErro("Escolha para quem mover.");
+  if(!confirm("Mover " + ids.length + " cliente(s) para " + para + "? Eles saem deste placar e entram no dele.")) return;
+  const { data, error } = await sb.rpc("fn_camp_mover", { p_lead_ids: ids, p_assessor: para });
+  if(error || !data || data.ok !== true) return ajErro((data && data.motivo) || (error && error.message) || "Não consegui mover.");
+  abrirAssessor(VOLTAR_PARA);
+}
+async function removerSel(){
+  const ids = selecionados();
+  el("ajErro").classList.add("hidden");
+  if(!ids.length) return ajErro("Marque pelo menos um cliente nas tabelas abaixo.");
+  const motivo = prompt("Tirar " + ids.length + " cliente(s) da campanha. Motivo (opcional):", "");
+  if(motivo === null) return;
+  const { data, error } = await sb.rpc("fn_camp_remover", { p_lead_ids: ids, p_motivo: motivo });
+  if(error || !data || data.ok !== true) return ajErro((data && data.motivo) || (error && error.message) || "Não consegui tirar.");
+  abrirAssessor(VOLTAR_PARA);
+}
 
 function bloco(titulo, linhas, tipo){
   if(!linhas.length) return "";
   const temConta = tipo !== "tocado";
+  const ger = EU && EU.papel === "gerencia";
   return `
     <h2>${titulo} · ${nf(linhas.length)}</h2>
     <div class="painel"><table><thead><tr>
+      ${ger ? `<th style="width:28px"><input type="checkbox" aria-label="Marcar todos" onchange="this.closest('table').querySelectorAll('.ajSel').forEach(x=>x.checked=this.checked);contarSel()"></th>` : ""}
       <th>Cliente</th><th>Telefone</th><th>1º contato</th>
       ${temConta ? "<th>Sinacor</th><th>Abriu em</th>" : ""}
       ${tipo === "gol" ? "<th>Contratos</th><th>1ª operação</th>" : ""}
     </tr></thead><tbody>` +
     linhas.map(l => `<tr>
+      ${ger ? `<td><input type="checkbox" class="ajSel" value="${l.lead_id}" onchange="contarSel()"></td>` : ""}
       <td style="font-weight:600">${l.nome_no_crm || l.nome || "—"}</td>
       <td style="color:var(--ash)">${l.telefone}</td>
       <td style="color:var(--ash)">${fmtDataHora(l.primeiro_contato)}</td>
