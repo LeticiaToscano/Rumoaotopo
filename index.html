@@ -389,6 +389,7 @@ tbody tr:hover{background:var(--surface-2)}
     <label for="senha">Senha</label>
     <input id="senha" type="password" autocomplete="current-password" placeholder="••••••••">
     <button class="btn" id="btnEntrar">Entrar em campo</button>
+    <div id="mfaBox" class="hidden"></div>
     <div class="erro hidden" id="loginErro"></div>
   </div>
 </div>
@@ -502,6 +503,55 @@ async function entrar(){
     ? "E-mail ou senha não conferem." : error.message);
   boot();
 }
+
+// ---------------- código do celular (segundo fator) ----------------
+// Mesmo cadastro do CRM. Devolve true quando o código já foi confirmado.
+async function passoMfa(){
+  const a = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+  if(a.error){ mostrarErro(a.error.message); return false; }
+  if(a.data.currentLevel === "aal2") return true;
+  const f = await sb.auth.mfa.listFactors();
+  if(f.error){ mostrarErro(f.error.message); return false; }
+  const ok = (f.data.totp || []).find(x => x.status === "verified");
+  if(ok){ telaCodigo(ok.id, null); return false; }
+  for(const x of (f.data.all || [])) if(x.factor_type === "totp" && x.status !== "verified") await sb.auth.mfa.unenroll({ factorId: x.id });
+  const e = await sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "Rumo " + Date.now() });
+  if(e.error){ mostrarErro(e.error.message); return false; }
+  telaCodigo(e.data.id, e.data.totp);
+  return false;
+}
+function telaCodigo(factorId, novo){
+  el("loginErro").classList.add("hidden");
+  const campos = ["email","senha","btnEntrar"].map(el)
+    .concat([...document.querySelectorAll('.login-box label[for="email"],.login-box label[for="senha"]')]);
+  campos.forEach(x => x.classList.add("hidden"));
+  const bx = el("mfaBox"); bx.classList.remove("hidden");
+  bx.innerHTML = (novo
+    ? '<p class="sub"><b>Primeiro acesso com código.</b> Abra o Google Authenticator ou o Microsoft Authenticator no celular e escaneie o QR code.</p>' +
+      '<div style="background:#fff;border-radius:12px;padding:12px;width:fit-content;margin:14px auto"><img id="mfaQr" alt="QR code" style="width:180px;height:180px;display:block"></div>' +
+      '<p class="sub">Não tire print nem envie esta tela para ninguém.</p>'
+    : '<p class="sub">Digite o código de 6 dígitos do aplicativo do seu celular (o mesmo do CRM).</p>') +
+    '<label for="mfaCod">Código</label>' +
+    '<input id="mfaCod" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••">' +
+    '<button class="btn" id="mfaOk">Confirmar</button>';
+  if(novo){
+    const q = String(novo.qr_code || "");
+    el("mfaQr").src = q.trim().startsWith("<") ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(q) : q;
+  }
+  const i = el("mfaCod"); i.focus();
+  i.addEventListener("input", () => { i.value = i.value.replace(/[^0-9]/g, "").slice(0, 6); });
+  const enviar = async () => {
+    if(i.value.length !== 6) return mostrarErro("O código tem 6 dígitos.");
+    el("mfaOk").disabled = true;
+    const v = await sb.auth.mfa.challengeAndVerify({ factorId, code: i.value });
+    el("mfaOk").disabled = false;
+    if(v.error){ i.value = ""; i.focus(); return mostrarErro("Código inválido ou vencido. Use o que está aparecendo agora."); }
+    el("loginErro").classList.add("hidden");
+    boot();
+  };
+  el("mfaOk").addEventListener("click", enviar);
+  i.addEventListener("keydown", ev => { if(ev.key === "Enter") enviar(); });
+}
 function mostrarErro(msg){
   el("loginErro").textContent = msg;
   el("loginErro").classList.remove("hidden");
@@ -512,6 +562,9 @@ el("btnSair").addEventListener("click", async () => { await sb.auth.signOut(); l
 async function boot(){
   const { data:{ session } } = await sb.auth.getSession();
   if(!session){ el("telaLogin").classList.remove("hidden"); el("telaApp").classList.add("hidden"); return; }
+
+  el("telaLogin").classList.remove("hidden");
+  if(!(await passoMfa())) return;
 
   const { data, error } = await sb.rpc("fn_camp_quem");
   const eu = (data && data[0]) || null;
